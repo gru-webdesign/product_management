@@ -189,6 +189,7 @@ v1.2 (verzija 1.2.0):
   faze po broju u nazivu), Gant bočni skrol (traka, Shift+točkić, prevlačenje), dijalozi u
   granicama ekrana sa skrolom, F11 ceo ekran
 - [x] 1.2.5: dugme za ceo ekran u zaglavlju (pored Pretrage), pamti se do sledećeg pokretanja
+- [x] 1.2.6: aplikacija se podrazumevano otvara preko celog ekrana
 
 Šta korisnik treba sam da uradi (traži njegov nalog/računar):
 - instaler: tag `v<verzija>` na GitHub-u (Actions ga pravi i kači na Release) ili lokalno

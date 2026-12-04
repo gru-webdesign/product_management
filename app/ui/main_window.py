@@ -445,7 +445,8 @@ class MainWindow(QMainWindow):
         if geometry is not None:
             self.restoreGeometry(geometry)
             self.fit_to_screen()
-        if str(qs.value("window/fullscreen", "false")).lower() == "true":
+        # podrazumevano ceo ekran; ako korisnik izađe (Esc/F11) i zatvori, pamti se njegov izbor
+        if str(qs.value("window/fullscreen", "true")).lower() == "true":
             QTimer.singleShot(0, self.toggle_full_screen)
         tab = qs.value("window/tab", 0)
         try:
