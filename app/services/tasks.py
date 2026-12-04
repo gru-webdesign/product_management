@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -147,21 +148,150 @@ def get(session: Session, task_id: str) -> Task | None:
     return session.get(Task, task_id)
 
 
-def create(session: Session, project_id: str, tags: list[str] | None = None, **fields) -> Task:
+def create(
+    session: Session,
+    project_id: str,
+    tags: list[str] | None = None,
+    after_id: str | None = None,
+    **fields,
+) -> Task:
+    """Novi zadatak. after_id: ubaci ga odmah posle tog zadatka (isti roditelj), inače na kraj,
+    osim kad naziv počinje brojem faze („4. …“) među numerisanim zadacima: tada na svoje mesto.
+    """
     unknown = set(fields) - EDITABLE
     if unknown:
         raise ValueError(f"Nepoznata polja: {', '.join(sorted(unknown))}")
     fields = _normalize(dict(fields))
     _validate(session, {**fields, "project_id": project_id})
-    if "sort_order" not in fields:
+    explicit_order = "sort_order" in fields
+    if not explicit_order:
         fields["sort_order"] = _next_order(session, project_id, fields.get("parent_id"))
     task = Task(project_id=project_id, **fields)
     session.add(task)
     session.flush()
+    if after_id:
+        after = get(session, after_id)
+        if after is not None and after.project_id == project_id and after.id != task.id:
+            if task.parent_id != after.parent_id:
+                task.parent_id = after.parent_id
+            siblings = _siblings(session, task)
+            siblings.remove(task)
+            siblings.insert(siblings.index(after) + 1, task)
+            _renumber(siblings)
+    elif not explicit_order:
+        _place_by_number(session, task)
     if tags:
         set_tags(session, task, tags, log=False)
     activity.log(session, "task", task.id, "create", project_id)
     return task
+
+
+# --- redosled ------------------------------------------------------------------------------------
+
+_NUMBER = re.compile(r"^\s*(\d+)[.)]\s")
+
+
+def _siblings(session: Session, task: Task) -> list[Task]:
+    stmt = select(Task).where(Task.project_id == task.project_id)
+    stmt = stmt.where(
+        Task.parent_id.is_(None) if task.parent_id is None else Task.parent_id == task.parent_id
+    )
+    return list(session.scalars(stmt.order_by(Task.sort_order, Task.created_at)))
+
+
+def _renumber(siblings: list[Task]) -> None:
+    for order, t in enumerate(siblings):
+        if t.sort_order != order:
+            t.sort_order = order
+
+
+def _number(title: str) -> int | None:
+    m = _NUMBER.match(title or "")
+    return int(m.group(1)) if m else None
+
+
+def _place_by_number(session: Session, task: Task) -> None:
+    """„4. Priprema…“ ide između „3. …“ i „5. …“, a ne na kraj liste."""
+    num = _number(task.title)
+    if num is None:
+        return
+    siblings = _siblings(session, task)
+    siblings.remove(task)
+    pos = len(siblings)
+    for i, s in enumerate(siblings):
+        other = _number(s.title)
+        if other is not None and other > num:
+            pos = i
+            break
+    siblings.insert(pos, task)
+    _renumber(siblings)
+
+
+def place(session: Session, task: Task, parent_id: str | None, index: int) -> None:
+    """Premešta zadatak pod roditelja (None = glavni nivo) na mesto `index` među njegovom decom.
+
+    Koristi se za prevlačenje u Listi i za uvlačenje/izvlačenje (Alt+strelice).
+    """
+    if parent_id == task.id or (parent_id and parent_id in descendant_ids(task)):
+        raise ValueError("Zadatak ne može biti deo samog sebe.")
+    if parent_id:
+        parent = get(session, parent_id)
+        if parent is None or parent.project_id != task.project_id:
+            raise ValueError("Nadređeni zadatak nije u istom projektu.")
+    old_parent = task.parent_id
+    if old_parent != parent_id:
+        old = _siblings(session, task)
+        old.remove(task)
+        _renumber(old)
+        activity.apply_changes(
+            session, task, {"parent_id": parent_id}, "task", task.project_id, EDITABLE
+        )
+        session.flush()
+    siblings = _siblings(session, task)
+    siblings.remove(task)
+    index = max(0, min(index, len(siblings)))
+    siblings.insert(index, task)
+    _renumber(siblings)
+    session.flush()
+
+
+def indent(session: Session, task: Task) -> bool:
+    """Zadatak postaje poslednji korak zadatka iznad sebe (Alt+→)."""
+    siblings = _siblings(session, task)
+    i = siblings.index(task)
+    if i == 0:
+        return False
+    new_parent = siblings[i - 1]
+    place(session, task, new_parent.id, len(new_parent.subtasks))
+    return True
+
+
+def outdent(session: Session, task: Task) -> bool:
+    """Korak izlazi iz roditelja i staje odmah ispod njega (Alt+←)."""
+    if task.parent_id is None:
+        return False
+    parent = task.parent
+    level = _siblings(session, parent)
+    place(session, task, parent.parent_id, level.index(parent) + 1)
+    return True
+
+
+def sort_by_number(session: Session, project_id: str, parent_id: str | None = None) -> int:
+    """Poređa zadatke jednog nivoa po broju na početku naziva (1., 2., 3. …); ostali ostaju
+    redom posle numerisanih. Vraća broj premeštenih."""
+    stmt = select(Task).where(Task.project_id == project_id)
+    stmt = stmt.where(
+        Task.parent_id.is_(None) if parent_id is None else Task.parent_id == parent_id
+    )
+    siblings = list(session.scalars(stmt.order_by(Task.sort_order, Task.created_at)))
+    ordered = sorted(
+        siblings,
+        key=lambda t: (_number(t.title) is None, _number(t.title) or 0, siblings.index(t)),
+    )
+    moved = sum(1 for a, b in zip(siblings, ordered, strict=True) if a is not b)
+    _renumber(ordered)
+    session.flush()
+    return moved
 
 
 def update(session: Session, task: Task, **changes) -> list[str]:
@@ -343,11 +473,7 @@ def search_all(session: Session, text: str, limit: int = 50) -> list[Task]:
 
 def move(session: Session, task: Task, direction: int) -> bool:
     """Pomera zadatak gore (-1) ili dole (+1) među zadacima istog roditelja."""
-    stmt = select(Task).where(Task.project_id == task.project_id)
-    stmt = stmt.where(
-        Task.parent_id.is_(None) if task.parent_id is None else Task.parent_id == task.parent_id
-    )
-    siblings = list(session.scalars(stmt.order_by(Task.sort_order, Task.created_at)))
+    siblings = _siblings(session, task)
     i = siblings.index(task)
     j = i + direction
     if not 0 <= j < len(siblings):

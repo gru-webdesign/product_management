@@ -345,6 +345,13 @@ QScrollBar::handle {{ background: {t.border_strong}; border-radius: 3px; min-hei
 QScrollBar::handle:hover {{ background: {t.faint}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QGraphicsView#GanttChart QScrollBar:horizontal {{ height: 14px; background: {t.surface_alt};
+    border-radius: 7px; margin: 2px 4px; }}
+QGraphicsView#GanttChart QScrollBar:vertical {{ width: 14px; background: {t.surface_alt};
+    border-radius: 7px; margin: 4px 2px; }}
+QGraphicsView#GanttChart QScrollBar::handle {{ background: {t.faint}; border-radius: 5px;
+    min-width: 40px; min-height: 40px; }}
+QGraphicsView#GanttChart QScrollBar::handle:hover {{ background: {t.muted}; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget#ScrollBody {{ background: transparent; }}
 

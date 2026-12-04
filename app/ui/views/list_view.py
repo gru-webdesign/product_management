@@ -7,6 +7,7 @@ from datetime import date
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QHeaderView,
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
+    QTreeWidgetItemIterator,
     QVBoxLayout,
 )
 
@@ -49,6 +51,59 @@ COLUMNS = [
 C_TITLE, C_STATUS, C_PRIO, C_START, C_DUE, C_PROGRESS, C_EST, C_COST, C_TAGS, C_OWNER, C_PHASE = (
     range(11)
 )
+
+
+class TaskTree(QTreeWidget):
+    """Lista zadataka sa prevlačenjem: između redova menja redosled, na red pravi korak."""
+
+    def __init__(self, view: ListView) -> None:
+        super().__init__()
+        self.view = view
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDropIndicatorShown(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+
+    def drop_target(self, point, indicator) -> tuple[str | None, int, list[str]]:
+        """(roditelj, mesto, zadaci koji se pomeraju) za spuštanje na tačku u prikazu."""
+        target = self.itemAt(point)
+        moving = [
+            i.data(C_TITLE, ROLE_ID) for i in self.selectedItems() if not _has_selected_ancestor(i)
+        ]
+        pos = QAbstractItemView.DropIndicatorPosition
+        if target is None or indicator == pos.OnViewport:
+            return None, self.topLevelItemCount(), moving
+        if indicator == pos.OnItem:
+            return target.data(C_TITLE, ROLE_ID), target.childCount(), moving
+        parent = target.parent()
+        parent_id = parent.data(C_TITLE, ROLE_ID) if parent else None
+        count = parent.childCount() if parent else self.topLevelItemCount()
+        siblings = [
+            (parent.child(k) if parent else self.topLevelItem(k)).data(C_TITLE, ROLE_ID)
+            for k in range(count)
+        ]
+        row = siblings.index(target.data(C_TITLE, ROLE_ID))
+        before = siblings[: row + (1 if indicator == pos.BelowItem else 0)]
+        return parent_id, len([x for x in before if x not in moving]), moving
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        parent_id, index, moving = self.drop_target(
+            event.position().toPoint(), self.dropIndicatorPosition()
+        )
+        event.setDropAction(Qt.DropAction.IgnoreAction)  # stablo se pravi iznova iz baze
+        event.accept()
+        if moving and parent_id not in moving:
+            QTimer.singleShot(0, lambda: self.view.dropped(moving, parent_id, index))
+
+
+def _has_selected_ancestor(item: QTreeWidgetItem) -> bool:
+    p = item.parent()
+    while p is not None:
+        if p.isSelected():
+            return True
+        p = p.parent()
+    return False
 
 
 class TaskItem(QTreeWidgetItem):
@@ -112,7 +167,7 @@ class ListView(ProjectView):
         bar.addWidget(self.count_label)
         lay.addLayout(bar)
 
-        self.tree = QTreeWidget()
+        self.tree = TaskTree(self)
         self.tree.setColumnCount(len(COLUMNS))
         self.tree.setHeaderLabels(COLUMNS)
         self.tree.setRootIsDecorated(True)
@@ -168,6 +223,11 @@ class ListView(ProjectView):
         for text, key, slot in (
             ("Obriši", QKeySequence.StandardKey.Delete, self.delete_selected),
             ("Uredi", QKeySequence("F2"), lambda: self.edit(self.current())),
+            ("Pomeri gore", QKeySequence("Alt+Up"), lambda: self.move(-1)),
+            ("Pomeri dole", QKeySequence("Alt+Down"), lambda: self.move(1)),
+            ("Uvuci kao korak", QKeySequence("Alt+Right"), self.indent),
+            ("Izvuci iz zadatka", QKeySequence("Alt+Left"), self.outdent),
+            ("Novi zadatak ispod", QKeySequence("Ctrl+Return"), self.add_below),
         ):
             action = QAction(text, self.tree)
             action.setShortcut(key)
@@ -412,11 +472,92 @@ class ListView(ProjectView):
 
         self.ctx.run(work, self.window())
 
-    def move(self, direction: int) -> None:
+    # --- redosled -------------------------------------------------------------------------------
+
+    def can_reorder(self) -> bool:
+        """Redosled se menja samo kad lista nije sortirana po koloni niti filtrirana."""
+        if self._sort_col is not None or self.current_filter().active():
+            self.ctx.notify(
+                "Redosled se menja kad lista nije sortirana ni filtrirana "
+                "(klikni naslov kolone dok ne nestane strelica, pa Očisti filtere)."
+            )
+            return False
+        return True
+
+    def _reorder(self, fn) -> None:
         item = self.current()
-        if item:
-            tid = item.data(C_TITLE, ROLE_ID)
-            self.ctx.run(lambda s: task_service.move(s, task_service.get(s, tid), direction))
+        if not item or not self.can_reorder():
+            return
+        tid = item.data(C_TITLE, ROLE_ID)
+        self.ctx.run(lambda s: fn(s, task_service.get(s, tid)), self.window())
+        self._select_later(tid)
+
+    def move(self, direction: int) -> None:
+        self._reorder(lambda s, task: task_service.move(s, task, direction))
+
+    def indent(self) -> None:
+        self._reorder(task_service.indent)
+
+    def outdent(self) -> None:
+        self._reorder(task_service.outdent)
+
+    def add_below(self) -> None:
+        """Novi zadatak odmah ispod izabranog, na istom nivou (isti roditelj i faza)."""
+        item = self.current()
+        if item is None:
+            open_new_task(self.ctx, self.window())
+            return
+        tid = item.data(C_TITLE, ROLE_ID)
+        with self.ctx.session() as s:
+            task = task_service.get(s, tid)
+            defaults = {
+                "parent_id": task.parent_id,
+                "after_id": task.id,
+                "phase": task.phase,
+                "owner": task.owner,
+                "work_type": task.work_type,
+            }
+        new_id = open_new_task(self.ctx, self.window(), **defaults)
+        if new_id:
+            self._select_later(new_id)
+
+    def sort_by_number(self) -> None:
+        item = self.current()
+        parent_id = None
+        if item is not None and item.parent() is not None:
+            parent_id = item.parent().data(C_TITLE, ROLE_ID)
+        pid = self.ctx.project_id
+        moved = self.ctx.run(lambda s: task_service.sort_by_number(s, pid, parent_id))
+        if moved is not None:
+            self.ctx.notify(
+                "Zadaci su poređani po broju u nazivu." if moved else "Već su poređani."
+            )
+
+    def dropped(self, task_ids: list[str], parent_id: str | None, index: int) -> None:
+        """Prevlačenje mišem: zadaci idu pod `parent_id` na mesto `index` (posle događaja)."""
+
+        def work(s):
+            for offset, tid in enumerate(task_ids):
+                task = task_service.get(s, tid)
+                if task is not None:
+                    task_service.place(s, task, parent_id, index + offset)
+
+        if self.can_reorder():
+            self.ctx.run(work, self.window())
+        if task_ids:
+            self._select_later(task_ids[0])
+
+    def _select_later(self, task_id: str) -> None:
+        def select() -> None:
+            it = QTreeWidgetItemIterator(self.tree)
+            while it.value():
+                if it.value().data(C_TITLE, ROLE_ID) == task_id:
+                    self.tree.setCurrentItem(it.value())
+                    self.tree.scrollToItem(it.value())
+                    return
+                it += 1
+
+        QTimer.singleShot(0, select)
 
     def delete_selected(self) -> None:
         from PySide6.QtWidgets import QMessageBox
@@ -467,10 +608,14 @@ class ListView(ProjectView):
             prio_menu = menu.addMenu("Prioritet")
             for pr, label in PRIORITY.items():
                 prio_menu.addAction(label, lambda pr=pr: self.set_priority(pr))
-            if self._sort_col is None and not self.current_filter().active():
-                menu.addSeparator()
-                menu.addAction("Pomeri gore", lambda: self.move(-1))
-                menu.addAction("Pomeri dole", lambda: self.move(1))
+            menu.addAction(icons.icon("plus"), "Novi zadatak ispod…  Ctrl+Enter", self.add_below)
+            order = menu.addMenu("Redosled")
+            order.addAction("Pomeri gore   Alt+↑", lambda: self.move(-1))
+            order.addAction("Pomeri dole   Alt+↓", lambda: self.move(1))
+            order.addAction("Uvuci kao korak zadatka iznad   Alt+→", self.indent)
+            order.addAction("Izvuci iz zadatka   Alt+←", self.outdent)
+            order.addSeparator()
+            order.addAction("Poređaj po broju u nazivu (1., 2., 3. …)", self.sort_by_number)
             menu.addSeparator()
             menu.addAction(icons.icon("trash"), "Obriši", self.delete_selected)
         else:

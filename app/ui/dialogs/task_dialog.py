@@ -80,6 +80,18 @@ class TaskDialog(QDialog):
                 if t.id not in excluded
             ]
             self._parents = [(t.id, t.title, depth, t.phase or "") for t, depth in candidates]
+            # redosled u listi: (id, naziv, roditelj) svih zadataka osim ovog i njegovih koraka
+            self._order = [(t.id, t.title, t.parent_id) for t, _ in candidates]
+            self._own_parent = task.parent_id if task else None
+            self._own_prev = None
+            if task:
+                level = [
+                    x.id
+                    for x, _ in task_service.tree(s, self.project_id)
+                    if x.parent_id == task.parent_id
+                ]
+                i = level.index(task.id)
+                self._own_prev = level[i - 1] if i > 0 else "__first__"
             self._work_types = {t.id: t.work_type or "" for t, _ in candidates}
             # postojeći koraci (podzadaci): id, naziv, završen, nosilac
             self._steps = (
@@ -279,6 +291,18 @@ class TaskDialog(QDialog):
         self.phase.currentTextChanged.connect(self._phase_changed)
         form.addRow("Deo zadatka", self.parent_combo)
 
+        # Mesto u listi: posle kog zadatka (istog nivoa) stoji ovaj zadatak
+        self.position = QComboBox()
+        self.position.setMaxVisibleItems(18)
+        self.position.setToolTip(
+            "Gde je zadatak u listi i na Gantu. Redosled menjaš i prevlačenjem u Listi "
+            "ili sa Alt+↑ i Alt+↓."
+        )
+        self._wanted_after = defaults.get("after_id") or self._own_prev
+        self._fill_positions()
+        self.parent_combo.currentIndexChanged.connect(self._fill_positions)
+        form.addRow("Mesto u listi", self.position)
+
         self.description = QPlainTextEdit(d.get("description", ""))
         self.description.setPlaceholderText("Opis, kriterijumi prihvatanja, linkovi, napomene…")
         self.description.setMinimumHeight(80)
@@ -325,13 +349,44 @@ class TaskDialog(QDialog):
                     combo.model().item(combo.count() - 1).setEnabled(False)
                 for pid, title, depth, ph in group:
                     label = ("    " * depth) + title
-                    if ph and show_phase:
+                    if ph and show_phase and ph.casefold() not in title.casefold():
                         label += f"   ·  {ph}"
                     combo.addItem(label, pid)
         finally:
             idx = combo.findData(wanted) if wanted else 0
             combo.setCurrentIndex(max(0, idx))
             combo.blockSignals(False)
+
+    def _fill_positions(self, *_args) -> None:
+        parent = self.parent_combo.currentData()
+        parent = None if parent == "__header__" else parent
+        siblings = [(tid, title) for tid, title, pid in self._order if pid == parent]
+        wanted = self.position.currentData() if self.position.count() else self._wanted_after
+        self.position.blockSignals(True)
+        self.position.clear()
+        self.position.addItem("Na kraju", None)
+        self.position.addItem("Na početku", "__first__")
+        for tid, title in siblings:
+            self.position.addItem(f"Posle: {title}", tid)
+        idx = self.position.findData(wanted) if wanted else -1
+        if idx < 0 and self.task_id and parent == self._own_parent:
+            idx = self.position.findData(self._own_prev)
+        self.position.setCurrentIndex(max(0, idx))
+        self.position.blockSignals(False)
+
+    def _target_index(self, s, parent_id: str | None, task_id: str) -> int:
+        """Indeks među decom roditelja na koji treba staviti zadatak (bez njega samog)."""
+        choice = self.position.currentData()
+        level = [
+            x.id
+            for x, _ in task_service.tree(s, self.project_id)
+            if x.parent_id == parent_id and x.id != task_id
+        ]
+        if choice == "__first__":
+            return 0
+        if choice in level:
+            return level.index(choice) + 1
+        return len(level)
 
     def _phase_changed(self, _text: str) -> None:
         self._fill_parents(self.parent_combo.currentData())
@@ -732,12 +787,18 @@ class TaskDialog(QDialog):
                 if just_done and changes["progress"] == task.progress:
                     changes["progress"] = 100
                 task_service.update(s, task, **changes)
+                if self._position_changed():
+                    index = self._target_index(s, task.parent_id, task.id)
+                    task_service.place(s, task, task.parent_id, index)
                 self._save_steps(s, task)
                 return task.id
             tags = values.pop("tags")
             if values["status"] == TaskStatus.DONE:
                 values["progress"] = 100
             task = task_service.create(s, self.project_id, tags=tags, **values)
+            if self.position.currentData() is not None:  # „Na kraju“ ostavlja podrazumevano mesto
+                index = self._target_index(s, task.parent_id, task.id)
+                task_service.place(s, task, task.parent_id, index)
             self._save_steps(s, task)
             for pred_id, dep_type, lag, _title in self._pending_deps:
                 dep_service.add(s, task_service.get(s, pred_id), task, dep_type, lag)
@@ -747,6 +808,13 @@ class TaskDialog(QDialog):
         if result:
             self.task_id = result
             self.accept()
+
+    def _position_changed(self) -> bool:
+        parent = self.parent_combo.currentData()
+        parent = None if parent == "__header__" else parent
+        if parent != self._own_parent:
+            return True
+        return self.position.currentData() != self._own_prev
 
     def _fail(self, text: str) -> None:
         self.error.setText(text)

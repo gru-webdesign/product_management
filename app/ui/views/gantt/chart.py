@@ -67,6 +67,10 @@ class GanttChart(QGraphicsView):
         self._hint = ("", None)
         self._link_from: TaskBarItem | None = None
         self._link_to: QPointF | None = None
+        self._pan = None  # (tačka, horizontalni skrol, vertikalni skrol) dok se prevlači
+        self._panned = False
+        self.setObjectName("GanttChart")
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
 
     # --- koordinate ------------------------------------------------------------------------------
 
@@ -200,9 +204,13 @@ class GanttChart(QGraphicsView):
             self.zoom_step.emit(1 if dy > 0 else -1)
             event.accept()
             return
-        if mods & Qt.KeyboardModifier.ShiftModifier:
+        dx = event.angleDelta().x() or event.pixelDelta().x()
+        over_header = event.position().y() < HEADER_H
+        if dx or mods & Qt.KeyboardModifier.ShiftModifier or over_header:
+            # levo-desno: točkić iznad datuma, Shift + točkić ili bočni točkić/touchpad
             bar = self.horizontalScrollBar()
-            bar.setValue(bar.value() - dy)
+            step = dx if dx else dy
+            bar.setValue(bar.value() - step)
             event.accept()
             return
         super().wheelEvent(event)
@@ -263,11 +271,29 @@ class GanttChart(QGraphicsView):
                         self.task_menu.emit(row.task_id, event.globalPosition().toPoint())
             event.accept()
             return
+        if event.button() == Qt.MouseButton.MiddleButton or (
+            event.button() == Qt.MouseButton.LeftButton and not self.itemAt(pos)
+        ):
+            # prevlačenje praznog dela (ili srednjim tasterom bilo gde) pomera grafikon
+            self._pan = (pos, self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+            self._panned = False
         if not self.itemAt(pos):
             self.scene().clearSelection()
             row = self.task_at_row(self.row_at(self.mapToScene(pos).y()))
             self.select_task(row.task_id if row else "")
+        if event.button() == Qt.MouseButton.MiddleButton:
+            event.accept()
+            return
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._pan is not None:
+            self._pan = None
+            self.viewport().unsetCursor()
+            if self._panned:
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:
         pos = event.position().toPoint()
@@ -286,6 +312,18 @@ class GanttChart(QGraphicsView):
         super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self._pan is not None and event.buttons() & (
+            Qt.MouseButton.LeftButton | Qt.MouseButton.MiddleButton
+        ):
+            start, h, v = self._pan
+            delta = event.position().toPoint() - start
+            if self._panned or delta.manhattanLength() > 4:
+                self._panned = True
+                self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+                self.horizontalScrollBar().setValue(h - delta.x())
+                self.verticalScrollBar().setValue(v - delta.y())
+                event.accept()
+                return
         i = self.row_at(self.mapToScene(event.position().toPoint()).y())
         if i != self._hover_row:
             self._hover_row = i

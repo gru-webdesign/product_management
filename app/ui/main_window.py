@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -216,7 +216,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.db = db
         self.ctx = AppContext(db)
-        self._db_stamp = None  # (broj zadataka, poslednja izmena) za otkrivanje spoljnih izmena
+        self._db_stamp = None
+        self._was_maximized = (
+            False  # (broj zadataka, poslednja izmena) za otkrivanje spoljnih izmena
+        )
         self.setWindowTitle(APP_NAME)
         self.resize(1360, 840)
         self.setMinimumSize(1024, 640)
@@ -375,6 +378,7 @@ class MainWindow(QMainWindow):
             )
         view_menu.addSeparator()
         self._action(view_menu, "Pretraga", "Ctrl+F", self.focus_search)
+        self._action(view_menu, "Ceo ekran", "F11", self.toggle_full_screen)
         theme_menu = view_menu.addMenu("Tema")
         for mode, label in (("system", "Kao sistem"), ("light", "Svetla"), ("dark", "Tamna")):
             self._action(theme_menu, label, None, lambda m=mode: self.set_theme(m))
@@ -432,11 +436,44 @@ class MainWindow(QMainWindow):
         geometry = qs.value("window/geometry")
         if geometry is not None:
             self.restoreGeometry(geometry)
+            self.fit_to_screen()
         tab = qs.value("window/tab", 0)
         try:
             self.tabs.setCurrentIndex(int(tab))
         except (TypeError, ValueError):
             pass
+
+    def fit_to_screen(self) -> None:
+        """Prozor u granicama radne površine (npr. posle promene monitora ili rezolucije)."""
+        if self.isMaximized() or self.isFullScreen():
+            return
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        area = screen.availableGeometry()
+        frame = self.frameGeometry()
+        extra_w = frame.width() - self.width()
+        extra_h = frame.height() - self.height()
+        w = min(self.width(), area.width() - extra_w)
+        h = min(self.height(), area.height() - extra_h)
+        if (w, h) != (self.width(), self.height()):
+            self.resize(w, h)
+        frame = self.frameGeometry()
+        x = min(max(frame.x(), area.left()), area.right() - frame.width() + 1)
+        y = min(max(frame.y(), area.top()), area.bottom() - frame.height() + 1)
+        self.move(x, y)
+
+    def toggle_full_screen(self) -> None:
+        """F11: ceo ekran (preko trake zadataka); F11 ili Esc vraća prozor."""
+        if self.isFullScreen():
+            self.showMaximized() if self._was_maximized else self.showNormal()
+        else:
+            self._was_maximized = self.isMaximized()
+            self.showFullScreen()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
+            self.toggle_full_screen()
+            return
+        super().keyPressEvent(event)
 
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
@@ -505,6 +542,10 @@ class MainWindow(QMainWindow):
             ("Ctrl+P", "PDF izveštaj"),
             ("Ctrl+Shift+X", "Izvoz u Excel"),
             ("Ctrl+Shift+I", "Uvoz zadataka iz Excel-a"),
+            ("F11", "Ceo ekran (Esc za izlaz)"),
+            ("Alt+↑ / Alt+↓", "Pomeri zadatak gore / dole (Lista)"),
+            ("Alt+→ / Alt+←", "Uvuci kao korak / izvuci (Lista)"),
+            ("Ctrl+Enter", "Novi zadatak ispod izabranog (Lista)"),
             ("Ctrl+E", "Izvoz u CSV"),
             ("Ctrl+Shift+S", "Podeli linkom"),
             ("Ctrl+,", "Podešavanja"),

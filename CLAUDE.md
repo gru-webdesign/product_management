@@ -58,7 +58,7 @@ share_worker/          Cloudflare Worker (src/index.js) + Node testovi + README 
 installer/             etapa.spec (PyInstaller), setup.iss (Inno Setup), icon.ico, launch.py
 scripts/               seed_demo.py, screenshots.py, build.ps1
 .github/workflows/     build-installer.yml: Windows instaler na GitHub-u (ručno ili tag v*)
-tests/                 168 testova (servisi + UI preko pytest-qt, bez prozora)
+tests/                 175 testova (servisi + UI preko pytest-qt, bez prozora)
 ```
 
 ## Pravila koda
@@ -98,6 +98,12 @@ tests/                 168 testova (servisi + UI preko pytest-qt, bez prozora)
   10 pogrešnih PIN-ova po linku u 10 min. Izvoz CSV/XLSX ne pravi formule od teksta.
 - Kopije: oštećena baza se ne kopira (`backup.check`), čuva se 10 poslednjih + po jedna dnevno
   30 dana; `backup.recover` pri startu vraća poslednju ispravnu.
+- Redosled zadataka: `Task.sort_order` među braćom; menja se samo kroz `tasks.place/move/indent/
+  outdent/sort_by_number`. Nov zadatak sa `after_id` ide odmah ispod, a naziv sa brojem
+  („4. …“) ide pre prvog brata sa većim brojem. Lista: prevlačenje, Alt+strelice, Ctrl+Enter.
+- Dijalozi (`dialogs/base.fit_to_content`) ostaju u radnoj površini ekrana; previsok sadržaj
+  ide u skrol, poslednji red (dugmad) ostaje vidljiv. Glavni prozor se pri startu vraća na
+  ekran (`fit_to_screen`), F11 je ceo ekran.
 - Promena datuma poštuje i prethodnike (`dependencies.respect_predecessors`), ne samo naslednike.
 - `tests/test_fuzz_db.py`: nasumične operacije + invarijante baze (ETAPA_FUZZ=N za duže),
   `tests/test_ui_smoke.py`: svaka akcija menija i dijalog u obe teme.
@@ -179,6 +185,9 @@ v1.2 (verzija 1.2.0):
 - [x] 1.2.3: Gant: zaglavlje „Zadatak“ vidljivo, nazivi traka na podlozi (linije ih ne precrtavaju)
   i levo od trake na kraju plana, nazivi milestone-a se ne preklapaju, veći razmak redova (38),
   prvi prikaz od posla u toku, bez polovičnih oznaka datuma
+- [x] 1.2.4: redosled zadataka (prevlačenje, Alt+strelice, „Novi zadatak ispod“, „Mesto u listi“,
+  faze po broju u nazivu), Gant bočni skrol (traka, Shift+točkić, prevlačenje), dijalozi u
+  granicama ekrana sa skrolom, F11 ceo ekran
 
 Šta korisnik treba sam da uradi (traži njegov nalog/računar):
 - instaler: tag `v<verzija>` na GitHub-u (Actions ga pravi i kači na Release) ili lokalno
