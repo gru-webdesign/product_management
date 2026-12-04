@@ -58,7 +58,7 @@ share_worker/          Cloudflare Worker (src/index.js) + Node testovi + README 
 installer/             etapa.spec (PyInstaller), setup.iss (Inno Setup), icon.ico, launch.py
 scripts/               seed_demo.py, screenshots.py, build.ps1
 .github/workflows/     build-installer.yml: Windows instaler na GitHub-u (ručno ili tag v*)
-tests/                 175 testova (servisi + UI preko pytest-qt, bez prozora)
+tests/                 176 testova (servisi + UI preko pytest-qt, bez prozora)
 ```
 
 ## Pravila koda
@@ -103,7 +103,11 @@ tests/                 175 testova (servisi + UI preko pytest-qt, bez prozora)
   („4. …“) ide pre prvog brata sa većim brojem. Lista: prevlačenje, Alt+strelice, Ctrl+Enter.
 - Dijalozi (`dialogs/base.fit_to_content`) ostaju u radnoj površini ekrana; previsok sadržaj
   ide u skrol, poslednji red (dugmad) ostaje vidljiv. Glavni prozor se pri startu vraća na
-  ekran (`fit_to_screen`), F11 ili dugme u zaglavlju je ceo ekran (pamti se u QSettings).
+  ekran (`fit_to_screen`). Ceo ekran (F11, dugme u zaglavlju, podrazumevano pri startu) NIJE
+  showFullScreen: prozor dobija površinu monitora sa naslovnom trakom, a `ui/winscreen.py`
+  (ITaskbarList2.MarkFullscreenWindow) sklanja Windows traku zadataka ispod njega.
+- Naziv zadatka: predlozi dok kucaš (QCompleter, deo reči) iz projekta + lista `task_title`
+  (ugrađena iz šablona i `labels.STEPS`, uređuje se u Podešavanja → Liste).
 - Promena datuma poštuje i prethodnike (`dependencies.respect_predecessors`), ne samo naslednike.
 - `tests/test_fuzz_db.py`: nasumične operacije + invarijante baze (ETAPA_FUZZ=N za duže),
   `tests/test_ui_smoke.py`: svaka akcija menija i dijalog u obe teme.
@@ -190,6 +194,8 @@ v1.2 (verzija 1.2.0):
   granicama ekrana sa skrolom, F11 ceo ekran
 - [x] 1.2.5: dugme za ceo ekran u zaglavlju (pored Pretrage), pamti se do sledećeg pokretanja
 - [x] 1.2.6: aplikacija se podrazumevano otvara preko celog ekrana
+- [x] 1.2.7: ceo ekran sa naslovnom trakom preko Windows trake zadataka; predlozi naziva
+  zadatka (pretraga dok kucaš, padajuća lista, lista „Nazivi zadataka“ koja se uređuje)
 
 Šta korisnik treba sam da uradi (traži njegov nalog/računar):
 - instaler: tag `v<verzija>` na GitHub-u (Actions ga pravi i kači na Release) ili lokalno

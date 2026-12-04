@@ -16,6 +16,34 @@ from sqlalchemy.orm import Session
 from app import labels
 from app.db.models import Project, ProjectDocument, Risk, Stakeholder, Task
 from app.services.defaults import get_setting, set_setting
+from app.services.template_library import BUILTIN
+
+
+def _task_titles() -> tuple[str, ...]:
+    """Nazivi zadataka iz ugrađenih šablona i predloženi koraci po vrsti rada."""
+    titles = [
+        task["title"]
+        for template in BUILTIN.values()
+        for task in template["data"]["tasks"]
+        if task["parent"] is not None
+    ]
+    titles += [step for steps in labels.STEPS.values() for step in steps]
+    return tuple(_clean(titles))
+
+
+def _key(name: str) -> str:
+    return f"list.{name}"
+
+
+def _clean(items) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        text = " ".join(str(item).split())
+        if text and text.casefold() not in seen:
+            seen.add(text.casefold())
+            out.append(text)
+    return out
 
 
 @dataclass(frozen=True)
@@ -74,6 +102,13 @@ LISTS: dict[str, ListInfo] = {
             tuple(labels.WORK_TYPES),
         ),
         ListInfo(
+            "task_title",
+            "Nazivi zadataka",
+            "Predlozi dok kucaš naziv zadatka (glavni zadaci i koraci).",
+            [Task.title],
+            _task_titles(),
+        ),
+        ListInfo(
             "doc_kind",
             "Vrste dokumenata",
             "Vrsta dokumenta u Registru.",
@@ -82,21 +117,6 @@ LISTS: dict[str, ListInfo] = {
         ),
     )
 }
-
-
-def _key(name: str) -> str:
-    return f"list.{name}"
-
-
-def _clean(items) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for item in items:
-        text = " ".join(str(item).split())
-        if text and text.casefold() not in seen:
-            seen.add(text.casefold())
-            out.append(text)
-    return out
 
 
 def _stored(session: Session, name: str) -> dict | None:

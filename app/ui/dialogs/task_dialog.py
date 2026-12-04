@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QStringListModel, Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QCompleter,
@@ -124,6 +124,7 @@ class TaskDialog(QDialog):
         f.setPointSizeF(f.pointSizeF() + 2.5)
         f.setWeight(f.Weight.DemiBold)
         self.title_edit.setFont(f)
+        self._setup_title_suggestions()
         root.addWidget(self.title_edit)
 
         self.tabs = QTabWidget()
@@ -373,6 +374,60 @@ class TaskDialog(QDialog):
             idx = self.position.findData(self._own_prev)
         self.position.setCurrentIndex(max(0, idx))
         self.position.blockSignals(False)
+
+    # --- predlozi za naziv -------------------------------------------------------------------
+
+    def _setup_title_suggestions(self) -> None:
+        """Dok kucaš: predlozi iz projekta i iz liste „Nazivi zadataka“ (deo reči je dovoljan)."""
+        self._title_model = QStringListModel(self)
+        completer = QCompleter(self._title_model, self.title_edit)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        completer.setMaxVisibleItems(14)
+        completer.popup().setObjectName("CompleterPopup")
+        self.title_edit.setCompleter(completer)
+        pos = QLineEdit.ActionPosition.TrailingPosition
+        self._title_list_action = self.title_edit.addAction(icons.icon("chevron-down"), pos)
+        self._title_list_action.setToolTip("Izaberi naziv sa liste")
+        self._title_list_action.triggered.connect(self.show_title_list)
+        edit = self.title_edit.addAction(icons.icon("edit"), pos)
+        edit.setToolTip("Uredi listu naziva zadataka (Podešavanja → Liste)")
+        edit.triggered.connect(lambda: QTimer.singleShot(0, self._edit_title_list))
+        self._load_title_suggestions()
+
+    def _load_title_suggestions(self) -> None:
+        with self.ctx.session() as s:
+            own = (
+                [t.title for t, _ in task_service.tree(s, self.project_id) if t.id != self.task_id]
+                if self.project_id
+                else []
+            )
+            items = [*own, *suggestions.for_field(s, "task_title")]
+        seen: set[str] = set()
+        unique = []
+        for item in items:
+            key = item.casefold()
+            if key not in seen:
+                seen.add(key)
+                unique.append(item)
+        self._title_model.setStringList(unique)
+
+    def title_suggestions(self) -> list[str]:
+        return self._title_model.stringList()
+
+    def show_title_list(self) -> None:
+        completer = self.title_edit.completer()
+        completer.setCompletionPrefix(self.title_edit.text().strip())
+        if completer.completionCount() == 0:
+            completer.setCompletionPrefix("")
+        completer.complete()
+
+    def _edit_title_list(self) -> None:
+        from app.ui.dialogs.settings_dialog import SettingsDialog
+
+        SettingsDialog(self.ctx, self, tab="lists:task_title").exec()
+        self._load_title_suggestions()
 
     def _target_index(self, s, parent_id: str | None, task_id: str) -> int:
         """Indeks među decom roditelja na koji treba staviti zadatak (bez njega samog)."""

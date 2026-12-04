@@ -335,6 +335,11 @@ QTreeView::item:selected, QTableView::item:selected {{ background: {t.accent_sof
 QHeaderView {{ background: transparent; }}
 QHeaderView::section {{ background: transparent; color: {t.muted}; border: none;
     border-bottom: 1px solid {t.border}; padding: 8px 8px; font-weight: 500; font-size: 12px; }}
+QListView#CompleterPopup {{ background: {t.surface}; border: 1px solid {t.border_strong};
+    border-radius: 10px; padding: 4px; }}
+QListView#CompleterPopup::item {{ padding: 6px 10px; border-radius: 6px; }}
+QListView#CompleterPopup::item:hover, QListView#CompleterPopup::item:selected {{
+    background: {t.accent_soft}; color: {t.text}; }}
 #Card QTreeView, #Card QTableView, #Card QListView, #Card QListWidget {{ border: none;
     background: transparent; border-radius: 0; }}
 

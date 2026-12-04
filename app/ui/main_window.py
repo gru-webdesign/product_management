@@ -223,9 +223,9 @@ class MainWindow(QMainWindow):
         self.db = db
         self.ctx = AppContext(db)
         self._db_stamp = None
-        self._was_maximized = (
-            False  # (broj zadataka, poslednja izmena) za otkrivanje spoljnih izmena
-        )
+        self._was_maximized = False
+        self._full = False  # ceo ekran sa naslovnom trakom (preko Windows trake zadataka)
+        self._normal_geometry = None
         self.setWindowTitle(APP_NAME)
         self.resize(1360, 840)
         self.setMinimumSize(1024, 640)
@@ -456,7 +456,7 @@ class MainWindow(QMainWindow):
 
     def fit_to_screen(self) -> None:
         """Prozor u granicama radne površine (npr. posle promene monitora ili rezolucije)."""
-        if self.isMaximized() or self.isFullScreen():
+        if self.isMaximized() or self._full:
             return
         screen = self.screen() or QGuiApplication.primaryScreen()
         area = screen.availableGeometry()
@@ -472,31 +472,60 @@ class MainWindow(QMainWindow):
         y = min(max(frame.y(), area.top()), area.bottom() - frame.height() + 1)
         self.move(x, y)
 
+    def is_full(self) -> bool:
+        return self._full
+
     def toggle_full_screen(self) -> None:
-        """F11: ceo ekran (preko trake zadataka); F11 ili Esc vraća prozor."""
-        if self.isFullScreen():
+        """F11: prozor preko celog monitora (i trake zadataka), naslovna traka ostaje.
+
+        F11 ili Esc vraća prethodno stanje (uvećan ili običan prozor).
+        """
+        from app.ui import winscreen
+
+        if self._full:
+            self._full = False
+            winscreen.mark_fullscreen(int(self.winId()), False)
+            if self._normal_geometry is not None:
+                self.setGeometry(self._normal_geometry)
             self.showMaximized() if self._was_maximized else self.showNormal()
         else:
             self._was_maximized = self.isMaximized()
-            self.showFullScreen()
+            self._normal_geometry = self.normalGeometry()
+            if self.isMaximized():
+                self.showNormal()
+            screen = self.screen() or QGuiApplication.primaryScreen()
+            mon = screen.geometry()
+            title = max(0, self.geometry().top() - self.frameGeometry().top())
+            # ivice prozora (nevidljive na Windows-u) idu van ekrana, naslov ostaje vidljiv
+            self.setGeometry(mon.left(), mon.top() + title, mon.width(), mon.height() - title)
+            self._full = True
+            winscreen.mark_fullscreen(int(self.winId()), True)
             self.ctx.notify("Ceo ekran: Esc ili F11 za izlaz.")
         self._update_full_button()
 
     def _update_full_button(self) -> None:
-        full = self.isFullScreen()
+        full = self._full
         self.header.full_button.setIcon(icons.icon("fullscreen-exit" if full else "fullscreen"))
         self.header.full_button.setToolTip(
             "Izađi iz celog ekrana (Esc ili F11)" if full else "Ceo ekran (F11)"
         )
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
-        if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
+        if event.key() == Qt.Key.Key_Escape and self._full:
             self.toggle_full_screen()
             return
         super().keyPressEvent(event)
 
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
+        if (
+            event.type() == event.Type.WindowStateChange and self._full and self.isMaximized()
+        ):  # korisnik je kliknuo Uvećaj: to više nije ceo ekran
+            self._full = False
+            from app.ui import winscreen
+
+            winscreen.mark_fullscreen(int(self.winId()), False)
+            self._update_full_button()
         if event.type() == event.Type.ActivationChange and self.isActiveWindow():
             QTimer.singleShot(0, self.check_external_changes)
 
@@ -536,8 +565,9 @@ class MainWindow(QMainWindow):
         from app.services.defaults import set_setting
 
         qs = QSettings(APP_NAME, APP_NAME)
-        qs.setValue("window/geometry", self.saveGeometry())
-        qs.setValue("window/fullscreen", self.isFullScreen())
+        if not self._full:  # u celom ekranu ostaje zapamćen običan prozor
+            qs.setValue("window/geometry", self.saveGeometry())
+        qs.setValue("window/fullscreen", self._full)
         qs.setValue("window/tab", self.tabs.currentIndex())
         pid = self.ctx.project_id
         with self.db.session() as s:

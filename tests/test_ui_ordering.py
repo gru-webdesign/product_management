@@ -90,7 +90,20 @@ def test_tall_dialog_fits_small_screen(qtbot, monkeypatch):
 def test_full_screen_toggle(qtbot, db):
     w = make_window(qtbot, db)
     w.header.full_button.click()
-    assert w.isFullScreen()
+    assert w.is_full()
     assert "Izađi" in w.header.full_button.toolTip()
     w.toggle_full_screen()
-    assert not w.isFullScreen()
+    assert not w.is_full()
+
+
+def test_title_suggestions_search_as_you_type(qtbot, db):
+    w = make_window(qtbot, db)
+    dlg = TaskDialog(w.ctx, None, w)
+    qtbot.addWidget(dlg)
+    items = dlg.title_suggestions()
+    assert roots(w)[0].title in items  # zadaci iz projekta
+    assert "Interni kick-off i imenovanje nosilaca" in items  # iz šablona
+    completer = dlg.title_edit.completer()
+    completer.setCompletionPrefix("kick-off")  # deo reči iz sredine naziva
+    assert completer.completionCount() >= 1
+    dlg.show_title_list()
