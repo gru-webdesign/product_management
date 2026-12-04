@@ -133,6 +133,12 @@ class ProjectHeader(QFrame):
         self.search.textChanged.connect(lambda _t: self._debounce.start())
         top.addWidget(self.search)
 
+        self.full_button = QPushButton()
+        self.full_button.setObjectName("FullScreenButton")
+        self.full_button.setIcon(icons.icon("fullscreen"))
+        self.full_button.setToolTip("Ceo ekran (F11), Esc za izlaz")
+        top.addWidget(self.full_button)
+
         self.share_button = QPushButton("Podeli")
         self.share_button.setIcon(icons.icon("share"))
         top.addWidget(self.share_button)
@@ -249,6 +255,7 @@ class MainWindow(QMainWindow):
         self.header = ProjectHeader(self.ctx)
         self.header.add_task_button.clicked.connect(self.new_task)
         self.header.share_button.clicked.connect(self.open_share)
+        self.header.full_button.clicked.connect(self.toggle_full_screen)
         page.addWidget(self.header)
 
         self.tabs = QTabWidget()
@@ -416,6 +423,7 @@ class MainWindow(QMainWindow):
         t = theme.tokens()
         self.header.add_task_button.setIcon(icons.icon("plus", t.primary_text))
         self.header.share_button.setIcon(icons.icon("share"))
+        self._update_full_button()
         self.header.search.actions()[0].setIcon(icons.icon("search"))
         self.empty.button.setIcon(icons.icon("plus", t.primary_text))
         self.ctx.data_changed.emit()
@@ -437,6 +445,8 @@ class MainWindow(QMainWindow):
         if geometry is not None:
             self.restoreGeometry(geometry)
             self.fit_to_screen()
+        if str(qs.value("window/fullscreen", "false")).lower() == "true":
+            QTimer.singleShot(0, self.toggle_full_screen)
         tab = qs.value("window/tab", 0)
         try:
             self.tabs.setCurrentIndex(int(tab))
@@ -468,6 +478,15 @@ class MainWindow(QMainWindow):
         else:
             self._was_maximized = self.isMaximized()
             self.showFullScreen()
+            self.ctx.notify("Ceo ekran: Esc ili F11 za izlaz.")
+        self._update_full_button()
+
+    def _update_full_button(self) -> None:
+        full = self.isFullScreen()
+        self.header.full_button.setIcon(icons.icon("fullscreen-exit" if full else "fullscreen"))
+        self.header.full_button.setToolTip(
+            "Izađi iz celog ekrana (Esc ili F11)" if full else "Ceo ekran (F11)"
+        )
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
@@ -517,6 +536,7 @@ class MainWindow(QMainWindow):
 
         qs = QSettings(APP_NAME, APP_NAME)
         qs.setValue("window/geometry", self.saveGeometry())
+        qs.setValue("window/fullscreen", self.isFullScreen())
         qs.setValue("window/tab", self.tabs.currentIndex())
         pid = self.ctx.project_id
         with self.db.session() as s:

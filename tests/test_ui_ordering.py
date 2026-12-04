@@ -89,7 +89,8 @@ def test_tall_dialog_fits_small_screen(qtbot, monkeypatch):
 
 def test_full_screen_toggle(qtbot, db):
     w = make_window(qtbot, db)
-    w.toggle_full_screen()
+    w.header.full_button.click()
     assert w.isFullScreen()
+    assert "Izađi" in w.header.full_button.toolTip()
     w.toggle_full_screen()
     assert not w.isFullScreen()

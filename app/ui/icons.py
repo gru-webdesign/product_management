@@ -24,7 +24,8 @@ def _source(name: str) -> str:
 
 
 def svg(name: str, color: str) -> str:
-    return _source(name).replace('fill="currentColor"', f'fill="{color}"', 1)
+    src = _source(name).replace('stroke="currentColor"', f'stroke="{color}"')
+    return src.replace('fill="currentColor"', f'fill="{color}"', 1)
 
 
 @lru_cache(maxsize=512)
